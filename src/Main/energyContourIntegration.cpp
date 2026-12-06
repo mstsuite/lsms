@@ -523,6 +523,14 @@ void energyContourIntegration(LSMSCommunication &comm,
             Array3d<Complex> greenIntLLp(local.atom[i].kkrsz,
                                          local.atom[i].kkrsz,
                                          lsms.n_spin_cant * lsms.n_spin_cant);
+            // green_function declares green(jws, n_spin_cant**2) with the
+            // jws of *this* atom as leading dimension, but the shared array
+            // 'green' has leading dimension local.maxjws(). Passing
+            // &green(0, 0, i) directly misplaces the spin components 1..3
+            // of every local atom with jws < maxjws (i.e. more than one atom
+            // per rank with different radial meshes). Use a per-atom buffer
+            // with the leading dimension Fortran expects and copy it back.
+            Matrix<Complex> green_i(local.atom[i].jws, 4);
             green_function_(
                 &lsms.mtasa, &lsms.n_spin_pola, &lsms.n_spin_cant,
                 &local.atom[i].lmax, &local.atom[i].kkrsz, &local.atom[i].wx[0],
@@ -533,7 +541,7 @@ void energyContourIntegration(LSMSCommunication &comm,
                 &solutionNonRel[iie][i].jlr(0, 0, 0), &nprpts, &nplmax,
                 &lsms.ngaussr, &GauntCoeficients::cgnt(0, 0, 0),
                 &GauntCoeficients::lmax, &dos(0, i), &dosck(0, i),
-                &green(0, 0, i), &dipole(0, 0, i), &greenIntLLp(0, 0, 0),
+                &green_i(0, 0), &dipole(0, 0, i), &greenIntLLp(0, 0, 0),
                 &local.atom[i].voronoi.ncrit,
                 &local.atom[i].voronoi.grwylm(0, 0),
                 &local.atom[i].voronoi.gwwylm(0, 0),
@@ -554,13 +562,16 @@ void energyContourIntegration(LSMSCommunication &comm,
                   &solutionNonRel[iie][i].jlr(0, 0, 1), &nprpts, &nplmax,
                   &lsms.ngaussr, &GauntCoeficients::cgnt(0, 0, 0),
                   &GauntCoeficients::lmax, &dos(1, i), &dosck(1, i),
-                  &green(0, 1, i), &dipole(0, 0, i), &greenIntLLp(0, 0, 0),
+                  &green_i(0, 1), &dipole(0, 0, i), &greenIntLLp(0, 0, 0),
                   &local.atom[i].voronoi.ncrit,
                   &local.atom[i].voronoi.grwylm(0, 0),
                   &local.atom[i].voronoi.gwwylm(0, 0),
                   &local.atom[i].voronoi.wylm(0, 0, 0), &lsms.global.iprint,
                   lsms.global.istop, 32);
             }
+            for (int isp = 0; isp < 4; isp++)
+              for (int ir = 0; ir < local.atom[i].jws; ir++)
+                green(ir, isp, i) = green_i(ir, isp);
 
             if (lsms.lsmsMode == LSMSMode::gf_out) {
               fprintf(gfOutFile[i], "# Energy #%04d (%lf,%lf)\n", ie,
@@ -638,6 +649,10 @@ void energyContourIntegration(LSMSCommunication &comm,
               }
             */
 
+            // same leading-dimension issue as in the non-relativistic
+            // branch: green_function_rel declares green(jws,4), dens_orb(jws,3)
+            Matrix<Complex> green_i(local.atom[i].jws, 4);
+            Matrix<Complex> dens_orb_i(local.atom[i].jws, 3);
             green_function_rel_(
                 &lsms.mtasa, &local.atom[i].lmax, &local.atom[i].kkrsz,
                 &local.atom[i].wx[0], &local.atom[i].wy[0],
@@ -651,9 +666,15 @@ void energyContourIntegration(LSMSCommunication &comm,
                 &solutionRel[iie][i].fj(0, 0, 0), &solutionRel[iie][i].nuz[0],
                 &solutionRel[iie][i].indz(0, 0), &nprpts, &lsms.ngaussr,
                 &GauntCoeficients::cgnt(0, 0, 0), &GauntCoeficients::lmax,
-                &dos(0, i), &dosck(0, i), &green(0, 0, i), &dipole(0, 0, i),
-                &dos_orb(0, i), &dosck_orb(0, i), &dens_orb(0, 0, i),
+                &dos(0, i), &dosck(0, i), &green_i(0, 0), &dipole(0, 0, i),
+                &dos_orb(0, i), &dosck_orb(0, i), &dens_orb_i(0, 0),
                 &lsms.global.iprint, lsms.global.istop, 32);
+            for (int ir = 0; ir < local.atom[i].jws; ir++) {
+              for (int isp = 0; isp < 4; isp++)
+                green(ir, isp, i) = green_i(ir, isp);
+              for (int isp = 0; isp < 3; isp++)
+                dens_orb(ir, isp, i) = dens_orb_i(ir, isp);
+            }
 
             rotateToGlobal(&evec_r(0,i), dos, dosck, dos_orb, dosck_orb, green,
                            dens_orb, i);
